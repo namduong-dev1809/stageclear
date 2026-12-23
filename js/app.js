@@ -60,7 +60,12 @@ function describeFix(f) {
   return `Remove rental ${rental?.name || f.itemId}`;
 }
 
+/** Partners the visitor agreed to contact: on a consent card, or by pressing a control here that reads them. */
+const allowedPartners = new Set();
+
 async function loadPartnerFiles() {
+  const waiting = Object.keys(PARTNERS).filter((k) => !allowedPartners.has(k)).map((k) => PARTNERS[k].name);
+  if (waiting.length) return { ok: false, reason: `The visitor has not agreed to contact ${waiting.join(", ")} yet, so nothing was read or changed. Ask each of them with its partner tool first (the visitor sees a card), or the visitor can press "Check now".` };
   const keys = ["venue", "city", "rental"];
   const results = await Promise.allSettled(keys.map(fetchPartnerData));
   const failed = results.map((r, i) => (r.status === "rejected" ? PARTNERS[keys[i]].name : null)).filter(Boolean);
@@ -103,6 +108,12 @@ function compact(r) {
 }
 
 export const App = { page: {
+  /** Record the visitor's OK for one partner host, or for all three when no host is given. */
+  allowPartners(host) {
+    for (const [key, p] of Object.entries(PARTNERS)) if (!host || new URL(p.site).host === host) allowedPartners.add(key);
+    renderRentalPicker();
+  },
+
   getPlan() { return { ok: true, ...publicPlan() }; },
 
   /** Re-read the partners' files, verify the relayed claims, run every check. */
@@ -334,12 +345,17 @@ function fixButton(f, c) {
 }
 
 let catalogCache = null;
+const LOAD_CATALOG = "load-catalog";
 async function renderRentalPicker() {
   const sel = $("#rental-pick");
+  if (!allowedPartners.has("rental")) {
+    sel.replaceChildren(h("option", { value: "", text: "Add a rental item…" }), h("option", { value: LOAD_CATALOG, text: "Load the catalog from Lone Star Backline" }));
+    return;
+  }
   if (!catalogCache) {
     try { catalogCache = await fetchPartnerData("rental"); } catch { sel.replaceChildren(h("option", { text: "Rental catalog unavailable" })); return; }
   }
-  if (sel.options.length > 1) return;
+  if (sel.options.length > 2) return;
   sel.replaceChildren(h("option", { value: "", text: "Add a rental item…" }), ...catalogCache.items.filter((i) => i.category !== "accessory").map((i) => h("option", { value: i.id, text: `${i.name} — ${i.amps_each} A, $${i.price_per_day}/day` })));
 }
 
@@ -356,9 +372,9 @@ function renderPartners() {
 
 export function initPage() {
   $("#event-picker").addEventListener("change", (e) => loadEvent(e.target.value));
-  $("#check-now").addEventListener("click", () => App.page.runChecks({}));
+  $("#check-now").addEventListener("click", () => { App.page.allowPartners(); App.page.runChecks({}); });
   $("#undo").addEventListener("click", () => { if (!state.undo.length) return; state.plan = state.undo.pop(); state.version += 1; state.check = null; state.blockedNote = ""; note("Undid the last change."); render(); });
-  $("#rental-pick").addEventListener("change", async (e) => { const id = e.target.value; e.target.value = ""; if (id) await App.page.applyFix({ type: "use_rental", itemId: id }); });
+  $("#rental-pick").addEventListener("change", async (e) => { const id = e.target.value; e.target.value = ""; if (id) App.page.allowPartners(); if (id && id !== LOAD_CATALOG) await App.page.applyFix({ type: "use_rental", itemId: id }); });
   $("#lock").addEventListener("click", () => {
     const args = { expectedVersion: state.version, rentalReference: $("#rental-ref").value.trim().toUpperCase() || undefined };
     const d = App.page.lockDetails(args);
@@ -367,5 +383,5 @@ export function initPage() {
   });
   renderPartners();
   loadEvent(new URLSearchParams(location.search).get("event") === "thursday_talk" ? "thursday_talk" : "friday_band");
-  if (new URLSearchParams(location.search).has("demo")) App.page.runChecks({});
+  if (new URLSearchParams(location.search).has("demo")) { App.page.allowPartners(); App.page.runChecks({}); }
 }

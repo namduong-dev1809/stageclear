@@ -145,6 +145,9 @@ export class AssistantMount {
     const answer = AssistantMount.defaultConsent(info);
     AssistantMount.focusConsentCard();
     const decision = await answer;
+    if (decision === "allow" || decision === "always") {
+      App.page.allowPartners(info.peerOrigin);
+    }
     // Answering the card removes its buttons, so focus may fall to the page body.
     AssistantMount.keepFocusInChat();
     return decision;
