@@ -14,7 +14,7 @@ class SiteActions {
     });
     actions.register({
       name: "run_checks",
-      description: "Run StageClear's own checks: circuit load in amps vs breaker x 80%, mixer inputs/phantom/monitor sends, a conservative sound estimate at the venue's property line vs the stricter of city and permit limits, and the sound cut-off. Pass exactly the numbers each partner told you, so this page can re-check them against that partner's own published file; a mismatch or a false claim comes back under claimsBlocked and the plan cannot be locked. Leave out anything a partner did not say. Changes nothing.",
+      description: "Run StageClear's own checks: circuit load in amps vs breaker x 80%, mixer inputs/phantom/monitor sends, a conservative sound estimate at the venue's property line vs the stricter of city and permit limits, and the sound cut-off. Pass exactly the numbers each partner told you, so this page can re-check them against that partner's own published file; a mismatch comes back under claimsBlocked and that check is not all clear. Gear no circuit can carry comes back under gearRefused. Leave out anything a partner did not say. Changes nothing.",
       effect: "read",
       inputSchema: {
         type: "object", additionalProperties: false,
@@ -57,7 +57,7 @@ class SiteActions {
     });
     actions.register({
       name: "apply_fix",
-      description: "Propose changes to the plan. The browser shows the visitor the list and nothing changes until they press the button, so do not ask in chat first. Use it only when the visitor asked for fixes; when they asked what fails, only report. Put every change in one call. Types: apply_rebalance (move gear to the circuits the checks suggest), move (gearId + circuit), set_foh_level (dba), set_end (time HH:MM), use_rental (itemId from Lone Star Backline; StageClear takes the amps from the rental's own published catalog and refuses gear that no venue circuit can carry), remove_rental (itemId). The visitor can undo it on the page. Run website_run_checks again afterwards.",
+      description: "Propose changes to the plan. The browser shows the visitor the list and nothing changes until they press the button, so do not ask in chat first. Use it only when the visitor asked for fixes; when they asked what fails, only report. Put every change in one call. Types: apply_rebalance (move gear to the circuits the checks suggest), move (gearId + circuit), set_foh_level (dba), set_end (time HH:MM), use_rental (itemId from Lone Star Backline; StageClear takes the amps from the rental's own published catalog and refuses gear that no venue circuit can carry; add gearId only to swap the rental on that gear line), remove_rental (itemId). The visitor can undo it on the page. Run website_run_checks again afterwards.",
       // The page can undo a fix, but "irreversible" is the only effect the runtime confirms
       // with the visitor first. As "write", a real model changed the plan unasked.
       effect: "irreversible",

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="data:,">
 <title>StageClear — advance your show before load-in</title>
-<meta name="description" content="StageClear checks a show plan against the venue's power, mixer and permit, the rental shop's gear and Austin's sound rules. Agents ask the partner sites; code re-checks every number.">
+<meta name="description" content="StageClear checks a show plan against the venue's power, mixer and permit, the rental shop's gear and Austin's sound rules. Agents ask the partner sites; code re-checks the figures that decide pass or fail.">
 <link rel="agent-manifest" href="agent-manifest.json">
 <link rel="stylesheet" href="base.css">
 <link rel="stylesheet" href="assistant.css">
@@ -24,7 +24,7 @@
 
 <main class="wrap">
   <h1>Will this show trip a breaker, run out of channels, or break Austin's sound rules?</h1>
-  <p class="lede">Pick a sample show. StageClear's assistant asks the venue, the AV rental shop and the city-rules site — three separate websites — then this page's own code re-checks every number they gave before anything can be locked or reserved. Your plan stays in this tab.</p>
+  <p class="lede">Pick a sample show. StageClear's assistant asks the venue, the AV rental shop and the city-rules site — three separate websites — then this page's own code compares the power, mixer, distance and sound figures it relays with each site's published file. The sheet locks only when every check is clear.</p>
 
   <section class="layout">
     <div class="col">
@@ -66,6 +66,7 @@
         <div class="row">
           <label for="rental-pick" class="sr-only">Add a rental item</label>
           <select id="rental-pick"><option value="">Add a rental item…</option></select>
+          <button id="rental-add" class="secondary" type="button">Add</button>
           <button id="undo" class="secondary" type="button">Undo</button>
         </div>
       </div>
@@ -106,7 +107,7 @@
   <section class="assistant" id="assistant" aria-labelledby="assistant-heading">
     <h2 id="assistant-heading">Ask StageClear</h2>
     <p>Try “Check this show with the venue, the city rules and Lone Star Backline, then fix what fails.” The assistant asks each partner site after you allow it on a card, and reserves rental gear only in Lone Star Backline's own window.</p>
-    <p class="assistant-note">Your messages and the plan's public fields go to the AI provider you choose in the settings below, with your own key. The key goes only to that provider. Tip: pick a fast model, such as Gemini <code>models/gemini-3.5-flash-lite</code>; slow “thinking” models can hit the 90-second limit per message.</p>
+    <p class="assistant-note">Your messages and the plan's public fields go to the AI provider you choose in the settings below, with your own key. The key goes only to that provider; it is saved in this browser until you remove it, and other pages on this web address could read it. Tip: pick a fast model, such as Gemini <code>models/gemini-3.5-flash-lite</code>; slow “thinking” models can hit the 90-second limit per message.</p>
     <p id="assistant-status" role="status">Connecting the assistant… If this message stays, the assistant could not load. You can still use the page directly.</p>
     <div id="agent-app">
       <div data-ns-slot="header"></div>

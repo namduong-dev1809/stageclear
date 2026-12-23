@@ -81,7 +81,7 @@ export function soundCheck(fohDbA, venue, limitDbA) {
   const maxFoh = Math.floor((limitDbA + drop) * 10) / 10;
   return {
     fohDbA, fohM: venue.fohM, propertyLineM: venue.propertyLineM, dropDb: round1(drop),
-    estimateDbA: atLine, limitDbA, maxFohDbA: maxFoh, pass: atLine <= limitDbA,
+    estimateDbA: atLine, limitDbA, maxFohDbA: maxFoh, pass: fohDbA <= maxFoh,
     assumptions: "Point source at the stage, free field: -20·log10(distance ratio). No air, barrier or ground loss, so this over-estimates.",
   };
 }
@@ -125,10 +125,11 @@ export function biggestCircuitLimit(venue, zone) {
  *
  * :param claims: {venue?: {...}, city?: {...}, rental?: [{itemId, ampsEach?, claim?}]}
  * :param truth: {venue, city, catalog} normalized facts from the published files.
- * :return: {verified: [text], blocked: [text]}
+ * :return: {verified: [text], blocked: [text], refused: [text]}. refused = gear no stage circuit can
+ *   carry; it is never in the plan, so it does not hold the plan back.
  */
 export function verifyClaims(claims, truth) {
-  const verified = [], blocked = [];
+  const verified = [], blocked = [], refused = [];
   const same = (label, said, real, unit = "") => {
     if (said === undefined || said === null) return;
     if (Number(said) === Number(real) || String(said) === String(real)) verified.push(`${label}: ${said}${unit} matches the published value.`);
@@ -159,10 +160,10 @@ export function verifyClaims(claims, truth) {
     same(`${item.name} draw`, r.ampsEach, item.amps_each, " A");
     if (r.claim && truth.venue) {
       const limit = biggestCircuitLimit(truth.venue, "stage");
-      if (item.amps_each > limit) blocked.push(`Rental claim "${r.claim}" is false: ${item.name} draws ${item.amps_each} A at ${truth.venue.volts} V; the biggest stage circuit at ${truth.venue.name} allows ${limit} A.`);
+      if (item.category !== "console" && item.amps_each > limit) refused.push(`${item.name} (the assistant relayed: "${r.claim}"): it draws ${item.amps_each} A at ${truth.venue.volts} V; the biggest stage circuit at ${truth.venue.name} allows ${limit} A.`);
     }
   }
-  return { verified, blocked };
+  return { verified, blocked, refused };
 }
 
 /**

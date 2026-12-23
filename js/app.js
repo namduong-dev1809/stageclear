@@ -3,8 +3,9 @@
 // checks.js on data re-read from each partner's own published file.
 import { EVENTS } from "./events.js";
 import { PARTNERS, fetchPartnerData } from "./partners.js";
-import { runAllChecks, lineAmps, venueFacts, suggestCircuits, biggestCircuitLimit } from "./checks.js";
-import { weekdayOf, clock, toMinutes } from "./sound-rules.js";
+import { runAllChecks, lineAmps } from "./checks.js";
+import { needsFiles, previewFixes } from "./fixes.js";
+import { weekdayOf, clock } from "./sound-rules.js";
 
 const CIRCUIT_COLORS = { A: "#2563eb", B: "#7c3aed", C: "#0f766e", L: "#b45309", F: "#475569" };
 const DAY_NAMES = { sun: "Sunday", mon: "Monday", tue: "Tuesday", wed: "Wednesday", thu: "Thursday", fri: "Friday", sat: "Saturday" };
@@ -24,12 +25,13 @@ function h(tag, attrs = {}, ...kids) {
   return el;
 }
 
-const state = { eventId: "friday_band", plan: null, version: 0, undo: [], check: null, locked: null, log: [], blockedNote: "" };
+const state = { eventId: "friday_band", plan: null, version: 0, undo: [], check: null, locked: null, log: [], blockedNote: "", mismatches: new Set() };
 
 function loadEvent(id) {
   state.eventId = id;
   state.plan = { ...structuredClone(EVENTS[id]), rentals: [] };
-  state.version += 1; state.undo = []; state.check = null; state.locked = null; state.blockedNote = "";
+  state.version += 1; state.undo = []; state.check = null; state.locked = null; state.blockedNote = ""; state.mismatches = new Set();
+  $("#rental-ref").value = "";
   note(`Loaded sample: ${EVENTS[id].title}.`);
   render();
 }
@@ -39,29 +41,18 @@ function note(text) {
   state.log = state.log.slice(0, 12);
 }
 
-/** Change the plan: keep an undo copy, bump the version, drop the old check result. */
-function change(mutator, text) {
-  state.undo.push(structuredClone(state.plan));
-  mutator(state.plan);
+/** Replace the plan with a changed copy: keep the old one for undo, bump the version, drop the old check. */
+function change(plan, text) {
+  state.undo.push(state.plan);
+  state.plan = plan;
   state.version += 1; state.check = null; state.blockedNote = "";
   note(text);
-  render();
-}
-
-/** One proposed fix in the visitor's words. */
-function describeFix(f) {
-  const gear = state.plan.gear.find((g) => g.id === f.gearId);
-  const rental = catalogCache?.items.find((i) => i.id === f.itemId);
-  if (f.type === "move") return `Move ${gear?.item || f.gearId} to circuit ${f.circuit}`;
-  if (f.type === "set_foh_level") return `Set the front-of-house target to ${f.dba} dBA (now ${state.plan.fohTargetDbA})`;
-  if (f.type === "set_end") return `End the show at ${clock(f.time)} (now ${clock(state.plan.end)})`;
-  if (f.type === "apply_rebalance") return "Move gear between circuits as the checks suggest";
-  if (f.type === "use_rental") return `Add rental ${rental ? `${rental.name} (${rental.amps_each} A, $${rental.price_per_day}/day)` : f.itemId}`;
-  return `Remove rental ${rental?.name || f.itemId}`;
 }
 
 /** Partners the visitor agreed to contact: on a consent card, or by pressing a control here that reads them. */
 const allowedPartners = new Set();
+/** The partner files as last read. A dialog and the change it confirms both use this copy; every check reads them again. */
+let partnerFiles = null;
 
 async function loadPartnerFiles() {
   const waiting = Object.keys(PARTNERS).filter((k) => !allowedPartners.has(k)).map((k) => PARTNERS[k].name);
@@ -71,7 +62,8 @@ async function loadPartnerFiles() {
   const failed = results.map((r, i) => (r.status === "rejected" ? PARTNERS[keys[i]].name : null)).filter(Boolean);
   if (failed.length) return { ok: false, reason: `Could not read the published file of ${failed.join(", ")}, so nothing can be verified. Nothing was changed.` };
   const [pack, rules, catalog] = results.map((r) => r.value);
-  return { ok: true, pack, rules, catalog };
+  partnerFiles = { ok: true, pack, rules, catalog };
+  return partnerFiles;
 }
 
 /** What the assistant may know about the plan. Private fields stay out. */
@@ -103,6 +95,7 @@ function compact(r) {
     citySections: r.city.applied,
     claimsVerified: r.claims.verified.length,
     claimsBlocked: r.claims.blocked,
+    gearRefused: r.claims.refused,
     fixes: r.fixes.map((f) => f.text),
   };
 }
@@ -123,90 +116,49 @@ export const App = { page: {
     const result = runAllChecks(state.plan, files.pack, files.rules, files.catalog, claims);
     if (!result.ok) return result;
     state.check = { version: state.version, result, at: new Date().toISOString() };
+    for (const text of result.claims.blocked) state.mismatches.add(text);
     const relayed = result.claims.verified.length + result.claims.blocked.length;
     note(`Checks run${relayed ? `: ${result.claims.verified.length} relayed facts verified, ${result.claims.blocked.length} blocked` : " on the partners' published files"}. ${result.allClear ? "All clear." : "Problems found."}`);
     render();
     return { ok: true, version: state.version, ...compact(result) };
   },
 
-  /** Change the plan with one fix. Rental items are taken from the rental's published catalog. */
-  async applyFix(fix) {
+  /** Apply a list in order. A refused fix changes nothing and is shown to the visitor; the rest still run. */
+  async applyFixes(fixes) {
     if (state.locked) return { ok: false, reason: "The advancing sheet is locked; nothing can change." };
-    const p = state.plan;
-    if (fix.type === "move") {
-      const g = p.gear.find((x) => x.id === fix.gearId);
-      if (!g) return { ok: false, reason: `No gear with id ${fix.gearId}.` };
-      change((pl) => { pl.gear.find((x) => x.id === fix.gearId).circuit = fix.circuit; }, `Moved ${g.item} to circuit ${fix.circuit}.`);
-    } else if (fix.type === "set_foh_level") {
-      if (!(fix.dba >= 60 && fix.dba <= 115)) return { ok: false, reason: "Front-of-house target must be 60-115 dBA." };
-      change((pl) => { pl.fohTargetDbA = fix.dba; }, `Front-of-house target set to ${fix.dba} dBA.`);
-    } else if (fix.type === "set_end") {
-      if (Number.isNaN(toMinutes(fix.time)) || toMinutes(fix.time) <= toMinutes(p.start)) return { ok: false, reason: "End time must be HH:MM after the start." };
-      change((pl) => { pl.end = fix.time; }, `Sound now ends at ${clock(fix.time)}`);
-    } else if (fix.type === "apply_rebalance" || fix.type === "use_rental" || fix.type === "remove_rental") {
+    if (fixes.some(needsFiles) && !partnerFiles) {
+      const version = state.version;
       const files = await loadPartnerFiles();
       if (!files.ok) return files;
-      const venue = venueFacts(files.pack);
-      if (fix.type === "apply_rebalance") {
-        const s = suggestCircuits(p.gear, venue);
-        if (!s.ok) return s;
-        if (!s.moves.length) return { ok: false, reason: "No move is needed." };
-        change((pl) => { for (const m of s.moves) pl.gear.find((x) => x.id === m.gearId).circuit = m.to; }, `Rebalanced circuits: ${s.moves.map((m) => `${m.gearId} ${m.from}→${m.to}`).join(", ")}.`);
-      } else if (fix.type === "remove_rental") {
-        if (!p.rentals.some((r) => r.itemId === fix.itemId)) return { ok: false, reason: `${fix.itemId} is not in the plan.` };
-        change((pl) => {
-          pl.rentals = pl.rentals.filter((r) => r.itemId !== fix.itemId);
-          pl.gear = pl.gear.filter((x) => x.id !== fix.itemId);
-          for (const g of pl.gear.filter((x) => x.rentalId === fix.itemId)) { g.amps = null; g.rentalId = undefined; g.item = `${g.item.split(":")[0]} (to rent)`; }
-        }, `Removed rental ${fix.itemId}.`);
-      } else {
-        const item = files.catalog.items.find((i) => i.id === fix.itemId);
-        if (!item) return { ok: false, reason: `Lone Star Backline publishes no item ${fix.itemId}.` };
-        if (p.rentals.some((r) => r.itemId === item.id)) return { ok: false, reason: `${item.name} is already in the plan.` };
-        const limit = biggestCircuitLimit(venue, "stage");
-        if (item.category === "backline" && item.amps_each > limit) {
-          state.blockedNote = `Blocked: ${item.name} draws ${item.amps_each} A at ${venue.volts} V, but the biggest stage circuit at ${venue.name} allows ${limit} A (${venue.maxLoadPercent}% of its breaker). The rental's listing says "${item.notes}" That claim is false, so StageClear will not add it.`;
-          note(`Blocked rental ${item.id}: ${item.amps_each} A > ${limit} A.`);
-          render();
-          return { ok: false, reason: state.blockedNote };
-        }
-        const target = fix.gearId ? p.gear.find((g) => g.id === fix.gearId) : p.gear.find((g) => g.needsRental === item.category && g.amps === null);
-        if (item.category === "backline" && !target) return { ok: false, reason: "No gear line in the plan waits for this kind of rental." };
-        change((pl) => {
-          pl.rentals = pl.rentals.filter((r) => !(item.category === "backline" && pl.gear.find((g) => g.rentalId === r.itemId)));
-          pl.rentals.push({ itemId: item.id, qty: 1, name: item.name, pricePerDay: item.price_per_day });
-          if (target) { const g = pl.gear.find((x) => x.id === target.id); g.amps = item.amps_each; g.rentalId = item.id; g.item = `${g.item.replace(/ \(to rent\)$/, "").split(":")[0]}: ${item.name}`; }
-          else if (item.amps_each > 0 && !pl.gear.some((x) => x.id === item.id)) {
-            // A rented mixer sits at front of house; other rented gear starts on circuit A until the checks move it.
-            const zone = item.category === "console" ? "foh" : "stage";
-            pl.gear.push({ id: item.id, item: `${item.name} (rented)`, qty: 1, amps: item.amps_each, circuit: zone === "foh" ? "F" : "A", zone, rentalId: item.id, x: zone === "foh" ? 62 : 40, y: zone === "foh" ? 116 : 70 });
-          }
-        }, `Added rental ${item.name} (${item.amps_each} A each).`);
-      }
-    } else {
-      return { ok: false, reason: `Unknown fix type ${fix.type}.` };
+      if (state.locked || state.version !== version) return { ok: false, reason: "The plan changed while the partner files loaded, so nothing was applied. Read the plan and try again." };
     }
-    return { ok: true, version: state.version, note: "Plan changed. Run website_run_checks again before locking." };
-  },
-
-  /** Apply the assistant's confirmed list in order. A refused fix changes nothing; the rest still run. */
-  async applyFixes(fixes) {
-    const applied = [], refused = [];
-    for (const fix of fixes) {
-      const r = await App.page.applyFix(fix);
-      if (r.ok) applied.push(describeFix(fix));
-      else refused.push({ change: describeFix(fix), reason: r.reason });
+    const results = previewFixes(state.plan, fixes, partnerFiles);
+    for (const r of results) if (r.ok) change(r.plan, `${r.label}.`);
+    const applied = results.filter((r) => r.ok).map((r) => r.label);
+    const refused = results.filter((r) => !r.ok).map((r) => ({ change: r.label, reason: r.reason }));
+    if (refused.length) {
+      state.blockedNote = refused.map((r) => `Not done: ${r.change}. ${r.reason}`).join(" ");
+      note(`Refused: ${refused.map((r) => r.change).join("; ")}.`);
     }
+    render();
     return {
       ok: applied.length > 0, applied, refused, version: state.version,
       ...(applied.length ? { note: "Plan changed. Run website_run_checks again before locking." } : { reason: refused.map((r) => r.reason).join(" ") }),
     };
   },
 
-  /** What the confirmation dialog lists for the assistant's proposed changes. */
+  /** One change the visitor makes on the page. A failure is shown beside the checks. */
+  async visitorFix(fix) {
+    const r = await App.page.applyFixes([fix]);
+    if (!r.ok && !r.refused) { state.blockedNote = r.reason; render(); }
+  },
+
+  /** What the confirmation dialog lists: the same preview that applyFixes then applies. */
   fixDetails(fixes) {
     if (state.locked) return { refusal: "The advancing sheet is locked; nothing can change." };
-    return Object.fromEntries(fixes.map((f, i) => [`Change ${i + 1}`, describeFix(f)]));
+    const results = previewFixes(state.plan, fixes, partnerFiles);
+    if (partnerFiles && results.every((r) => !r.ok)) return { refusal: results.map((r) => r.reason).join(" ") };
+    return Object.fromEntries(results.map((r, i) => [`Change ${i + 1}`, r.ok ? r.label : `Will not run: ${r.label}. ${r.reason}`]));
   },
 
   /** Read-only check for the lock: same version, a passing check, a rental reference when gear is rented. */
@@ -222,7 +174,7 @@ export const App = { page: {
   lockSheet(args) {
     const c = App.page.checkLock(args);
     if (!c.ok) return c;
-    state.locked = { at: new Date().toISOString(), version: state.version, rentalReference: args.rentalReference || null };
+    state.locked = { at: new Date().toISOString(), version: state.version, rentalReference: (state.plan.rentals.length && args.rentalReference) || null };
     note("Advancing sheet locked.");
     render();
     return { ok: true, locked: true, version: state.version, rentalReference: state.locked.rentalReference, summary: `${state.plan.title}, ${state.plan.date} ${state.plan.start}-${state.plan.end}, all checks clear.` };
@@ -236,8 +188,9 @@ export const App = { page: {
       "Event": `${p.title} at ${p.venue}`,
       "When": `${p.date} (${weekdayOf(p.date)}), ${clock(p.start)} to ${clock(p.end)}`,
       "Checks": "Power, mixer, sound at property line and curfew all clear on verified partner data",
-      "Rentals": p.rentals.length ? `${p.rentals.map((r) => r.name).join(", ")} (reference ${args.rentalReference})` : "none",
-      "After locking": "The plan can no longer change on this page.",
+      "Rentals": p.rentals.length ? `${p.rentals.map((r) => r.name).join(", ")} (reference ${args.rentalReference}, as entered: StageClear does not check it with the shop)` : "none",
+      ...(state.mismatches.size ? { "Wrong figures caught earlier": `${[...state.mismatches].join(" ")} The checks use the published figures.` } : {}),
+      "After locking": "No more edits to this plan. Loading a sample show starts over.",
     };
   },
 } };
@@ -323,6 +276,7 @@ function renderChecks() {
       `City (${c.city.applied.join(", ")}) ${clock(c.time.cityEnd)} · venue permit ${clock(c.time.permitEnd)} on ${DAY_NAMES[c.time.weekday]}.`);
     const claims = [
       ...c.claims.blocked.map((t) => h("li", { class: "claim bad" }, h("strong", { text: "Blocked " }), t)),
+      ...c.claims.refused.map((t) => h("li", { class: "claim bad" }, h("strong", { text: "Refused " }), t)),
       ...c.claims.verified.map((t) => h("li", { class: "claim ok" }, h("strong", { text: "Verified " }), t)),
     ];
     $("#claims").replaceChildren(...(claims.length ? [h("h3", { text: "What the assistant relayed from partners" }), h("ul", { class: "claims" }, claims)] : []));
@@ -338,9 +292,9 @@ function renderChecks() {
 
 function fixButton(f, c) {
   if (state.locked) return null;
-  if (f.type === "apply_rebalance") return h("button", { class: "secondary small-btn", onclick: () => App.page.applyFix({ type: "apply_rebalance" }), text: "Apply" });
-  if (f.type === "set_foh_level") return h("button", { class: "secondary small-btn", onclick: () => App.page.applyFix({ type: "set_foh_level", dba: c.sound.maxFohDbA }), text: "Apply" });
-  if (f.type === "set_end") return h("button", { class: "secondary small-btn", onclick: () => App.page.applyFix({ type: "set_end", time: c.time.endsAt }), text: "Apply" });
+  if (f.type === "apply_rebalance") return h("button", { class: "secondary small-btn", onclick: () => App.page.visitorFix({ type: "apply_rebalance" }), text: "Apply" });
+  if (f.type === "set_foh_level") return h("button", { class: "secondary small-btn", onclick: () => App.page.visitorFix({ type: "set_foh_level", dba: c.sound.maxFohDbA }), text: "Apply" });
+  if (f.type === "set_end") return h("button", { class: "secondary small-btn", onclick: () => App.page.visitorFix({ type: "set_end", time: c.time.endsAt }), text: "Apply" });
   return null;
 }
 
@@ -349,7 +303,7 @@ const LOAD_CATALOG = "load-catalog";
 async function renderRentalPicker() {
   const sel = $("#rental-pick");
   if (!allowedPartners.has("rental")) {
-    sel.replaceChildren(h("option", { value: "", text: "Add a rental item…" }), h("option", { value: LOAD_CATALOG, text: "Load the catalog from Lone Star Backline" }));
+    sel.replaceChildren(h("option", { value: "", text: "Add a rental item…" }), h("option", { value: LOAD_CATALOG, text: "Load the catalog from Lone Star Backline", selected: true }));
     return;
   }
   if (!catalogCache) {
@@ -371,15 +325,24 @@ function renderPartners() {
 }
 
 export function initPage() {
-  $("#event-picker").addEventListener("change", (e) => loadEvent(e.target.value));
+  $("#event-picker").addEventListener("change", (e) => {
+    if ((state.undo.length || state.locked) && !window.confirm("Load another sample show? Your changes and any locked sheet for this one are discarded.")) { e.target.value = state.eventId; return; }
+    loadEvent(e.target.value);
+  });
   $("#check-now").addEventListener("click", () => { App.page.allowPartners(); App.page.runChecks({}); });
   $("#undo").addEventListener("click", () => { if (!state.undo.length) return; state.plan = state.undo.pop(); state.version += 1; state.check = null; state.blockedNote = ""; note("Undid the last change."); render(); });
-  $("#rental-pick").addEventListener("change", async (e) => { const id = e.target.value; e.target.value = ""; if (id) App.page.allowPartners(); if (id && id !== LOAD_CATALOG) await App.page.applyFix({ type: "use_rental", itemId: id }); });
+  // A button, not "change": arrow keys fire "change" on every option they pass.
+  $("#rental-add").addEventListener("click", async () => {
+    const id = $("#rental-pick").value;
+    if (!id) return;
+    App.page.allowPartners();
+    if (id !== LOAD_CATALOG) { $("#rental-pick").value = ""; await App.page.visitorFix({ type: "use_rental", itemId: id }); }
+  });
   $("#lock").addEventListener("click", () => {
     const args = { expectedVersion: state.version, rentalReference: $("#rental-ref").value.trim().toUpperCase() || undefined };
     const d = App.page.lockDetails(args);
     if (d.refusal) { state.blockedNote = d.refusal; render(); return; }
-    if (window.confirm("Lock the advancing sheet? This cannot be undone.\n\n" + Object.entries(d).map(([k, v]) => `${k}: ${v}`).join("\n"))) App.page.lockSheet(args);
+    if (window.confirm("Lock the advancing sheet? No more edits after this.\n\n" + Object.entries(d).map(([k, v]) => `${k}: ${v}`).join("\n"))) App.page.lockSheet(args);
   });
   renderPartners();
   loadEvent(new URLSearchParams(location.search).get("event") === "thursday_talk" ? "thursday_talk" : "friday_band");
