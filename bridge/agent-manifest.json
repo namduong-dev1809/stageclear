@@ -1,0 +1,10 @@
+{
+  "networks": [
+    {
+      "name": "stageclear"
+    }
+  ],
+  "actions": {
+    "version": 1
+  }
+}

@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>StageClear — advance your show before load-in</title>
+<meta name="description" content="StageClear checks a show plan against the venue's power, mixer and permit, the rental shop's gear and Austin's sound rules. Agents ask the partner sites; code re-checks every number.">
+<link rel="agent-manifest" href="agent-manifest.json">
+<link rel="stylesheet" href="base.css">
+<link rel="stylesheet" href="assistant.css">
+<link rel="stylesheet" href="styles.css">
+<script type="module" src="js/main.js"></script>
+<script type="module" src="site.js"></script>
+</head>
+<body>
+<header class="topbar">
+  <div class="wrap">
+    <a class="brandmark" href="./">Stage<span class="clear">Clear</span></a>
+    <span class="tag">Advance your show before load-in</span>
+    <span class="pill">Demo · synthetic venue &amp; rental</span>
+  </div>
+</header>
+
+<main class="wrap">
+  <h1>Will this show trip a breaker, run out of channels, or break Austin's sound rules?</h1>
+  <p class="lede">Pick a sample show. StageClear's assistant asks the venue, the AV rental shop and the city-rules site — three separate websites — then this page's own code re-checks every number they gave before anything can be locked or reserved. Your plan stays in this tab.</p>
+
+  <section class="layout">
+    <div class="col">
+      <div class="card">
+        <div class="row">
+          <label for="event-picker">Sample show</label>
+          <select id="event-picker">
+            <option value="friday_band">Friday indie show: 5-piece band</option>
+            <option value="thursday_talk">Thursday author talk + acoustic duo</option>
+          </select>
+        </div>
+        <h2 id="ev-title"></h2>
+        <p id="ev-when" class="muted"></p>
+        <ul class="facts">
+          <li id="ev-foh"></li>
+          <li id="ev-inputs"></li>
+        </ul>
+        <details class="private">
+          <summary>🔒 Private to this tab (never sent to the assistant)</summary>
+          <ul id="ev-private"></ul>
+        </details>
+      </div>
+
+      <div class="card">
+        <h2>Stage plot <span class="muted small">(read-only, colour = venue circuit)</span></h2>
+        <svg id="plot" viewBox="0 0 100 127" role="group" aria-label="Stage plot: where each piece of gear sits and which circuit powers it"></svg>
+      </div>
+
+      <div class="card">
+        <h2>Gear and power</h2>
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th>Item</th><th class="num">Qty</th><th class="num">A each</th><th class="num">A total</th><th>Circuit</th></tr></thead>
+            <tbody id="gear-body"></tbody>
+          </table>
+        </div>
+        <p class="small muted">Amps = AC input current at 120 V from the rating plate, never speaker “peak watts”.</p>
+        <p id="rental-list" class="small"></p>
+        <div class="row">
+          <label for="rental-pick" class="sr-only">Add a rental item</label>
+          <select id="rental-pick"><option value="">Add a rental item…</option></select>
+          <button id="undo" class="secondary" type="button">Undo</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="col">
+      <div class="card checks">
+        <div class="row between">
+          <h2>Checks</h2>
+          <button id="check-now" type="button">Check now (no AI)</button>
+        </div>
+        <p id="check-state" class="small muted" role="status"></p>
+        <p id="blocked-note" class="blocked" role="alert" hidden></p>
+        <div class="tiles">
+          <div id="t-power" class="tile"></div>
+          <div id="t-mixer" class="tile"></div>
+          <div id="t-sound" class="tile"></div>
+          <div id="t-time" class="tile"></div>
+        </div>
+        <div id="claims"></div>
+        <div id="fixes"></div>
+        <div class="lockrow">
+          <label for="rental-ref" class="small">Rental reference (if you rent gear)</label>
+          <input id="rental-ref" placeholder="LSB-…" maxlength="12" autocomplete="off">
+          <button id="lock" type="button" disabled>Lock advancing sheet</button>
+        </div>
+        <p id="locked" class="locked" hidden></p>
+        <p class="small muted">“Check now” reads each partner's public data file (a plain download; nothing from your plan is sent) and runs the same code the assistant's checks use.</p>
+      </div>
+
+      <div class="card">
+        <h2>Activity</h2>
+        <ol id="log" class="log small"></ol>
+      </div>
+    </div>
+  </section>
+
+  <section class="assistant" id="assistant" aria-labelledby="assistant-heading">
+    <h2 id="assistant-heading">Ask StageClear</h2>
+    <p>Try “Check this show with the venue, the city rules and Lone Star Backline, then fix what fails.” The assistant asks each partner site after you allow it on a card, and reserves rental gear only in Lone Star Backline's own window.</p>
+    <p class="assistant-note">Your messages and the plan's public fields go to the AI provider you choose in the settings below, with your own key. The key goes only to that provider. Tip: pick a fast model, such as Gemini <code>models/gemini-3.5-flash-lite</code>; slow “thinking” models can hit the 90-second limit per message.</p>
+    <p id="assistant-status" role="status">Connecting the assistant… If this message stays, the assistant could not load. You can still use the page directly.</p>
+    <div id="agent-app">
+      <div data-ns-slot="header"></div>
+      <div class="assistant-panels">
+        <div data-ns-slot="chat"></div>
+        <div data-ns-slot="agents"></div>
+      </div>
+      <div data-ns-slot="settings"></div>
+    </div>
+  </section>
+
+  <section class="partners-section">
+    <h2>The three partner sites (separate origins)</h2>
+    <div id="partners" class="partners"></div>
+  </section>
+</main>
+
+<footer class="wrap">
+  <p><strong>What is real:</strong> Austin City Code Chapter 9-2 limits and hours (quoted with sections on the city-rules site), the NEC 80% continuous-load margin, and inverse-square sound math. <strong>What is synthetic:</strong> the venue Cedar Yard, the rental shop Lone Star Backline, their numbers, and both sample shows.</p>
+  <p>The sound figure is a conservative estimate, not a measurement; the venue's permit and an approved meter decide. Not legal or electrical advice.</p>
+  <p>Built on the <a href="https://github.com/cognizant-ai-labs/agentic-web">Open Agentic Web</a> runtime. Agent files: <a href="agent-manifest.json">agent-manifest.json</a> · <a href="stageclear.network.json">stageclear.network.json</a></p>
+</footer>
+</body>
+</html>

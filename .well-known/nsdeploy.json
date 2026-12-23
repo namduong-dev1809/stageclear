@@ -1,0 +1,18 @@
+{
+  "protocol": "nsdeploy-link/v1",
+  "exports": [
+    {
+      "network": "stageclear",
+      "front_man": "stageclear_assistant",
+      "aliases": [
+        "stageclear",
+        "stageclear_assistant"
+      ],
+      "url": "stageclear"
+    }
+  ],
+  "imports": [],
+  "link_updates": {
+    "mode": "browser-local"
+  }
+}
